@@ -50,7 +50,10 @@ def main():
             while True:
                 try:docker('exec','observatorio-ci-worker','python','worker.py','--healthcheck');break
                 except subprocess.CalledProcessError:
-                    if time.monotonic()>deadline:raise AssertionError('Worker not ready')
+                    if time.monotonic()>deadline:
+                        try:worker_logs=docker('logs','observatorio-ci-worker')
+                        except subprocess.CalledProcessError as log_error:worker_logs=str(log_error)
+                        raise AssertionError('Worker not ready\n'+worker_logs)
                     time.sleep(.5)
             request=urllib.request.Request(base+'/api/tasks',data=json.dumps({'kind':'compare_routes','operator':'irunbus','day':'2026-10-16','old_day':'2026-10-15','new_day':'2026-10-16'}).encode(),headers={'Content-Type':'application/json'})
             with urllib.request.urlopen(request) as response:job=json.load(response)
