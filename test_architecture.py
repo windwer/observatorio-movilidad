@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,6 +45,7 @@ class ArchitectureTests(unittest.TestCase):
             (geo/'walkways.geojson').write_bytes(collection([feat({'type':'LineString','coordinates':[coord(0,0),coord(300,0)]},highway='footway')]))
             reference=root/'reference.csv';reference.write_text('x',encoding='utf-8')
             release=root/'release';data_release.build(source,geo,reference,release,'test-release')
+            if os.name=='posix':self.assertEqual(release.stat().st_mode & 0o777,0o755)
             checked=data_release.validate(release);self.assertTrue(checked['valid'])
             restored=root/'restored';data_release.restore(release,restored)
             self.assertTrue((restored/'release-manifest.json').is_file())
@@ -53,3 +55,4 @@ class ArchitectureTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+

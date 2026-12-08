@@ -98,6 +98,11 @@ def build(source_db: Path,geography: Path,reference_csv: Path,output: Path,relea
                   'operator_catalog':settings.OPERATOR_CATALOG,
                   "immutable":True,"database":metadata["database"],"trip_summaries":summaries,"files":files}
         (staging/"release-manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8")
+        # tempfile.mkdtemp creates mode 0700 on POSIX. Releases are mounted
+        # read-only into containers that run as an unprivileged UID, so make
+        # the release root traversable before publishing it atomically.
+        if os.name == "posix":
+            staging.chmod(0o755)
         os.replace(staging,output)
         return manifest
     except Exception:
@@ -180,3 +185,4 @@ def main():
 
 
 if __name__=="__main__":main()
+
