@@ -34,12 +34,19 @@ def main():
             def get(path):
                 with urllib.request.urlopen(base+path,timeout=5) as response:return json.load(response)
             deadline=time.monotonic()+90
-            while True:
-                try:
-                    if get('/api/health')['version']=='1.3.0':break
-                except OSError:pass
-                if time.monotonic()>deadline:raise AssertionError('Web not ready')
-                time.sleep(1)
+            try:
+                while True:
+                    try:
+                        if get('/api/health')['version']=='1.3.0':break
+                    except OSError:pass
+                    if time.monotonic()>deadline:raise AssertionError('Web not ready')
+                    time.sleep(1)
+            except AssertionError as exc:
+                logs=[]
+                for name in names:
+                    try:logs.append(f'--- {name} ---\n'+docker('logs',name))
+                    except subprocess.CalledProcessError as log_error:logs.append(f'--- {name}: no se pudieron leer registros: {log_error} ---')
+                raise AssertionError(str(exc)+'\n'+'\n'.join(logs)) from exc
             while True:
                 try:docker('exec','observatorio-ci-worker','python','worker.py','--healthcheck');break
                 except subprocess.CalledProcessError:
@@ -60,3 +67,4 @@ def main():
 
 
 if __name__=='__main__':main()
+
