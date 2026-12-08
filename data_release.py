@@ -98,10 +98,12 @@ def build(source_db: Path,geography: Path,reference_csv: Path,output: Path,relea
                   'operator_catalog':settings.OPERATOR_CATALOG,
                   "immutable":True,"database":metadata["database"],"trip_summaries":summaries,"files":files}
         (staging/"release-manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8")
-        # tempfile.mkdtemp creates mode 0700 on POSIX. Releases are mounted
-        # read-only into containers that run as an unprivileged UID, so make
-        # the release root traversable before publishing it atomically.
+        # tempfile.mkdtemp and NamedTemporaryFile create mode 0700/0600 on
+        # POSIX. Releases are mounted read-only into containers that run as
+        # an unprivileged UID, so publish readable files and traversable dirs.
         if os.name == "posix":
+            for path in staging.rglob("*"):
+                path.chmod(0o755 if path.is_dir() else 0o644)
             staging.chmod(0o755)
         os.replace(staging,output)
         return manifest
