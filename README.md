@@ -68,6 +68,32 @@ release local, volver a la anterior y recuperar copias, sigue
 [OPERACION_LOCAL.md](OPERACION_LOCAL.md). La ejecución con contenedores de
 v1.3.0 permanece pendiente de ensayo real; no se infiere de la configuración.
 
+## Inventario y descarga histórica de NAP
+
+El acceso a NAP es una herramienta local de adquisición; no se ejecuta al abrir
+el visor ni importa publicaciones a la base de consulta. La clave se lee sólo
+desde la variable de entorno `NAP_API_KEY`: no la guardes en el repositorio, en
+el inventario ni junto a los ZIP. La selección actual cubre conjuntos urbanos,
+Lurraldebus, AUIF/Irunbus, DBUS, Cercanías Renfe y Euskotren.
+
+```powershell
+$secureKey = Read-Host -AsSecureString "Clave API de NAP"
+$keyPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
+try { $env:NAP_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPointer) }
+python .\scripts\nap_inventory.py --output ..\..\outputs\nap_gipuzkoa_2023_2026
+python .\scripts\nap_download.py `
+  --inventory ..\..\outputs\nap_gipuzkoa_2023_2026\inventory.json `
+  --output ..\..\outputs\nap_descargas_2023_2026 --workers 3
+Remove-Item Env:\NAP_API_KEY
+```
+
+El inventario sólo incluye publicaciones fechadas desde 2023 hasta la fecha de
+ejecución. La descarga es reanudable, verifica ZIP/CRC y las tablas GTFS básicas,
+y mantiene huellas y errores en una base SQLite local. Los ZIP originales y el
+estado de descarga no se suben a GitHub ni se importan automáticamente; reconcilia
+los fallos y revisa el plan de carga antes de preparar una nueva release.
+
 La API diferencia `/api/health` (proceso vivo) de `/api/ready` (datos listos),
 separa lectura pública de administración, aplica límites de peticiones y ofrece
 métricas restringidas. Las importaciones se desactivan cuando la release se
@@ -85,3 +111,4 @@ monta como inmutable.
 Consulta las notas de integración y los archivos de referencia en
 `data/references/` antes de redistribuir datos de terceros. Las fuentes y
 condiciones de uso deben mantenerse junto con cada snapshot.
+

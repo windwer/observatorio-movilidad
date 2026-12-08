@@ -24,3 +24,12 @@ originals/*.ZIP
 # the filtered provincial GeoJSON is the runtime artifact.
 data/references/*.osm.pbf
 data/real/geography/*.partial.json
+
+# NAP bulk archives and resumable download state must stay outside Git.
+nap_descargas_*/
+nap_gipuzkoa_*/
+nap_downloads/
+data/nap_originals/
+downloads.sqlite3*
+*.part
+
