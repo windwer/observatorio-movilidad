@@ -16,7 +16,7 @@ Los ZIP originales y las copias canónicas identificadas por hash se conservan e
 ## Qué puede afirmarse
 
 - Las líneas, paradas, shapes, calendarios y expediciones que muestra el visor proceden de estas instantáneas GTFS.
-- Las fuentes actuales de Euskotren y Errenteria se consultan por sus URLs estáticas oficiales de Moveuskadi; no se activa ninguna API de Transitland.
+- Las fuentes actuales de los cuatro operadores (Ekialdebus, Irunbus, Euskotren y Errenteria) se consultan por sus URLs estáticas oficiales de Moveuskadi; no se activa ninguna API de Transitland. `scripts/update_current_gtfs.py` las descarga todas de una vez.
 - Las cifras son oferta programada. La disponibilidad de un GTFS no demuestra que el servicio se prestara.
 - La línea seleccionada puede mostrar longitud de `shape`, tiempo cabecera–última parada, velocidad comercial estimada y frecuencia por tipo de día.
 - La línea seleccionada muestra también la primera y última salida, la amplitud de servicio y las expediciones con hora válida. Se pueden comparar dos fechas para distinguir más/menos horario de más/menos frecuencias.
@@ -36,6 +36,8 @@ Ejecuta `run_real_data_windows.bat`. La instancia real usa el puerto 8870 (o el 
 - [NAP · conjunto de datos AUIF / Irunbus](https://nap.transportes.gob.es/ConjuntoDato/Detail/998)
 - [Transitland · feed Ekialdebus](https://www.transit.land/feeds/f-lurraldebus~ekialdebus)
 - [Moveuskadi · índice oficial de datos GTFS](https://www.euskadi.eus/contenidos/ds_movilidad/md_ideeu_moveuskadi/es_def/index.shtml)
+- [Moveuskadi · GTFS Ekialdebus (Lurraldebus)](https://opendata.euskadi.eus/transport/moveuskadi/lurraldebus/ekialdebus/gtfs_ekialdebus.zip)
+- [Moveuskadi · GTFS Irunbus](https://opendata.euskadi.eus/transport/moveuskadi/irunbus/gtfs_irunbus.zip)
 - [Moveuskadi · GTFS Euskotren](https://opendata.euskadi.eus/transport/moveuskadi/euskotren/gtfs_euskotren.zip)
 - [Moveuskadi · GTFS Errenteria urbano](https://opendata.euskadi.eus/transport/moveuskadi/errenteria/gtfs_errenteriako_urbanoa.zip)
 - [AUIF · red urbana de Irun](https://auif.es/)

@@ -9,10 +9,14 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
+# Official Moveuskadi static publications (index:
+# https://opendata.euskadi.eus/transport/moveuskadi/data-index-gtfs.json).
+# The Transitland mirrors used before (es-nap-1201/1199) answer 401 since
+# December 2026.
 GTFS_URLS={
-    'ekialdebus':'https://gtfs-source-feeds.transit.land/es-nap-1201.zip',
-    'irunbus':'https://gtfs-source-feeds.transit.land/es-nap-1199.zip',
-    # Official Moveuskadi static publications.  Euskotren is filtered by the
+    'ekialdebus':'https://opendata.euskadi.eus/transport/moveuskadi/lurraldebus/ekialdebus/gtfs_ekialdebus.zip',
+    'irunbus':'https://opendata.euskadi.eus/transport/moveuskadi/irunbus/gtfs_irunbus.zip',
+    # Euskotren is filtered by the
     # ingestion engine to the E1/E2 rail corridor lines; the Errenteria feed
     # contains the complete urban network.
     'euskotren':'https://opendata.euskadi.eus/transport/moveuskadi/euskotren/gtfs_euskotren.zip',
