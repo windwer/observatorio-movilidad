@@ -20,6 +20,40 @@ la base publicada nunca se abre para escritura. No se ha desplegado en Internet.
 4. Detén las cargas de staging antes de construir. El constructor hace una
    copia SQLite consistente y rechaza una cartografía que cambie durante la copia.
 
+## Actualizar los horarios actuales
+
+`scripts/update_current_gtfs.py` hace lo mismo que el botón "Obtener datos
+oficiales", pero para todos los operadores a la vez y sin abrir la interfaz.
+Descarga el GTFS publicado de cada operador de `source_fetch.GTFS_URLS`, lo
+importa como instantánea con fecha de hoy y guarda el ZIP original junto a la base.
+
+```text
+python scripts/update_current_gtfs.py --db RUTA_BASE --backup-dir RUTA_COPIAS --report logs/gtfs.json
+```
+
+- Sin `--db`, usa la base que usaría la aplicación (`OBS_DB` o
+  `data/real/observatorio_real.sqlite3`). Una release publicada se rechaza:
+  usa una copia de staging y construye después una release nueva.
+- Si el GTFS descargado es idéntico a la última instantánea del operador, no lo
+  importa (`unchanged`). Así una ejecución diaria no duplica los horarios cada
+  día que el operador no publica cambios. `--keep-identical` guarda una
+  instantánea por ejecución aunque no haya cambios.
+- `--operators irunbus euskotren` limita la descarga a esos operadores.
+- Si falla un operador, los demás siguen; el código de salida es 1 y el
+  informe JSON indica el error de cada uno.
+- La aplicación local ve los datos nuevos sin reiniciar. Las fechas posteriores
+  al corte (`OBS_DATA_CUTOFF`) siguen tratándose como planificación.
+
+Para programarlo en Windows (todos los días a las 6:00), desde PowerShell:
+
+```text
+$accion = New-ScheduledTaskAction -Execute "RUTA_PYTHON\python.exe" -Argument "scripts\update_current_gtfs.py --backup-dir RUTA_COPIAS --report logs\gtfs.json" -WorkingDirectory "RUTA_REPO"
+Register-ScheduledTask -TaskName "Observatorio - GTFS" -Action $accion -Trigger (New-ScheduledTaskTrigger -Daily -At 6am)
+```
+
+Cada copia de `--backup-dir` ocupa lo mismo que la base y no se borra sola:
+revisa esa carpeta de vez en cuando.
+
 ## Construir, precalcular y activar
 
 ```text

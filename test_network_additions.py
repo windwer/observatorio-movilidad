@@ -52,6 +52,10 @@ class NetworkAdditionTests(unittest.TestCase):
         self.assertIn('errenteria_urbanoa', source_fetch.GTFS_URLS)
         self.assertIn('opendata.euskadi.eus', source_fetch.GTFS_URLS['euskotren'])
         self.assertIn('opendata.euskadi.eus', source_fetch.GTFS_URLS['errenteria_urbanoa'])
+        # The Transitland mirrors for Ekialdebus/Irunbus started answering 401.
+        for operator in ('ekialdebus', 'irunbus', 'euskotren', 'errenteria_urbanoa'):
+            self.assertTrue(source_fetch.GTFS_URLS[operator].startswith(
+                'https://opendata.euskadi.eus/transport/moveuskadi/'), operator)
 
     def test_packaged_real_geography_returns_target_population(self):
         """The production package must calculate, not blank, target population."""

@@ -540,10 +540,7 @@ def data_requirements(_:bool=Depends(guard)):
         'buildings':'Optional GeoJSON Polygon with building=residential/house/apartments etc; enables a more precise dasymetric allocation',
         'walkways':'GeoJSON LineString with highway, foot and access tags; from OpenStreetMap'},
        'verified_historical_dates':False,
-       'source_urls':{'ekialdebus':'https://gtfs-source-feeds.transit.land/es-nap-1201.zip',
-                      'irunbus':'https://gtfs-source-feeds.transit.land/es-nap-1199.zip',
-                      'euskotren':'https://opendata.euskadi.eus/transport/moveuskadi/euskotren/gtfs_euskotren.zip',
-                      'errenteria_urbanoa':'https://opendata.euskadi.eus/transport/moveuskadi/errenteria/gtfs_errenteriako_urbanoa.zip',
+       'source_urls':{**source_fetch.GTFS_URLS,
                       'population':'https://es.eustat.eus/elementos/xls0011434_c.csv'},
        'analysis_years':{'min':CONFIG.min_year,'max':CONFIG.max_year},'available_years':years,
        'method_version':settings.METHOD_VERSION,'no_data_means_zero':False}
