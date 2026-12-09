@@ -7,9 +7,9 @@ from shapely.geometry import shape
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--base',default='http://127.0.0.1:8874');parser.add_argument('--output',type=Path,required=True);args=parser.parse_args()
     report={};started=time.monotonic()
-    def request(path,body=None):
+    def request(path,body=None,headers=None):
         data=json.dumps(body).encode() if body is not None else None
-        with urllib.request.urlopen(urllib.request.Request(args.base+path,data=data,headers={'Content-Type':'application/json'}),timeout=120) as response:return json.load(response)
+        with urllib.request.urlopen(urllib.request.Request(args.base+path,data=data,headers={'Content-Type':'application/json',**(headers or {})}),timeout=120) as response:return json.load(response)
     def poll(job):
         deadline=time.monotonic()+920
         while job['status'] in ('pending','running'):
@@ -29,12 +29,12 @@ def main():
     route=maps['irunbus']['routes'][0]['id']
     params={'operator':'irunbus','day':'2026-10-22','route_id':route,'minutes':10}
     # Cancel a distinct request while the worker is loading the provincial graph.
-    cancelled=request('/api/analysis/jobs',{**params,'day':'2026-10-21'})
+    cancelled=request('/api/analysis/jobs',{**params,'day':'2026-10-21'});token=cancelled.get('cancel_token')
     deadline=time.monotonic()+15
     while cancelled['status']=='pending' and time.monotonic()<deadline:
         time.sleep(.1);cancelled=request('/api/analysis/jobs/'+cancelled['id'])
     if cancelled['status']=='running':
-        cancelled=request('/api/analysis/jobs/'+cancelled['id']+'/cancel',{})
+        cancelled=request('/api/analysis/jobs/'+cancelled['id']+'/cancel',{},{'X-Job-Cancel-Token':token} if token else None)
         assert cancelled['status']=='cancelled'
     report['cancellation_status']=cancelled['status']
     job=request('/api/analysis/jobs',params);result=poll(job)

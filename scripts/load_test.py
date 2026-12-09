@@ -1,4 +1,11 @@
-"""Bounded read-only load rehearsal for a local or staging observatory."""
+"""Bounded read-only load rehearsal for a local or staging observatory.
+
+All sessions come from one address, so the default per-client limit
+(OBS_RATE_LIMIT_PER_MINUTE=600) would answer 429 to most of the load. Start
+the target with a higher limit for the rehearsal, for example
+OBS_RATE_LIMIT_PER_MINUTE=5000, and OBS_JOB_RATE_PER_MINUTE high enough for
+the cold isochrones of --mixed.
+"""
 from __future__ import annotations
 
 import argparse

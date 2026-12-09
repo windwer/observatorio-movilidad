@@ -46,6 +46,17 @@ app=FastAPI(title='Observatorio de Movilidad · Gipuzkoa', version=APP_VERSION,d
 app.add_middleware(GZipMiddleware,minimum_size=1000,compresslevel=4)
 _REQUESTS=defaultdict(int);_LATENCY_MS=defaultdict(float);_RATE=defaultdict(deque);_METRICS_LOCK=threading.Lock()
 _READ_CACHE=OrderedDict();_READ_CACHE_LOCK=threading.RLock();_READ_KEY_LOCKS=weakref.WeakValueDictionary()
+_JOB_RATE=defaultdict(deque)
+
+def _client_key(request:Request):
+    return request.client.host if request is not None and request.client else 'unknown'
+
+def _prune_buckets(buckets,now,limit=10000):
+    """Bound per-client sliding windows; call while holding _METRICS_LOCK."""
+    if len(buckets)>limit:
+        for expired in list(buckets):
+            if not buckets[expired] or buckets[expired][-1]<now-60:buckets.pop(expired,None)
+        while len(buckets)>limit:buckets.pop(next(iter(buckets)))
 
 def current_identity():
     return data_identity.identity(DB,CONFIG.geography_dir,CONFIG.release_id,CONFIG.cutoff)
@@ -53,6 +64,46 @@ def current_identity():
 def require_analysis_worker():
     if CONFIG.immutable_data and not analysis_jobs.worker_status(CONFIG.state_db,current_identity())['healthy']:
         raise HTTPException(status_code=503,detail='El servicio de cálculo no está disponible; vuelve a intentarlo',headers={'Retry-After':'15'})
+
+def enqueue_job(request:Request,kind,params):
+    """Queue an analysis job within this client's budget of new calculations.
+
+    Reusing an existing or completed equivalent job is free; only jobs that
+    add work to the shared queue count against OBS_JOB_RATE_PER_MINUTE.
+    """
+    client=_client_key(request);now=time.monotonic()
+    with _METRICS_LOCK:
+        _prune_buckets(_JOB_RATE,now)
+        bucket=_JOB_RATE[client]
+        while bucket and bucket[0]<now-60:bucket.popleft()
+        within_budget=len(bucket)<CONFIG.job_rate_per_minute
+    try:job=analysis_jobs.enqueue(CONFIG.state_db,kind,params,current_identity(),settings.METHOD_VERSION,
+                                  CONFIG.max_pending_jobs,allow_new=within_budget)
+    except OverflowError as exc:raise HTTPException(status_code=429,detail=str(exc),headers={'Retry-After':'30'})
+    except LookupError:
+        raise HTTPException(status_code=429,detail='Has solicitado demasiados cálculos nuevos; espera un minuto',
+                            headers={'Retry-After':'60'})
+    if not job.get('reused'):
+        with _METRICS_LOCK:_JOB_RATE[client].append(now)
+    return job
+
+def analysis_day(value):
+    """Normalise a date for a queued analysis and keep it inside the analysable years."""
+    try:day=engine.clean_date(value)
+    except (ValueError,TypeError):raise HTTPException(status_code=400,detail='Fecha inválida')
+    if not CONFIG.min_year<=int(day[:4])<=CONFIG.max_year:
+        raise HTTPException(status_code=400,detail='Fecha fuera del periodo analizable')
+    return day
+
+def known_route(operator,route_id):
+    """Reject route filters that no loaded feed of the selected operators contains."""
+    if not route_id:return ''
+    ops=engine.CORE_OPERATORS if operator=='both' else tuple(engine.OPERATORS) if operator=='all' else (operator,)
+    con=db()
+    try:found=engine.route_known(con,ops,route_id)
+    finally:con.close()
+    if not found:raise HTTPException(status_code=400,detail='Línea desconocida para el operador seleccionado')
+    return route_id
 
 def cached_read(key,loader,max_entries=128):
     """Bounded request cache with per-key single-flight on cold reads."""
@@ -78,14 +129,11 @@ def cached_read(key,loader,max_entries=128):
 @app.middleware('http')
 async def request_budget_and_metrics(request:Request,call_next):
     started=time.perf_counter();path=request.url.path
-    client=(request.client.host if request.client else 'unknown')
+    client=_client_key(request)
     if path.startswith('/api/') and path not in ('/api/health','/api/ready'):
         now=time.monotonic()
         with _METRICS_LOCK:
-            if len(_RATE)>10000:
-                for expired in list(_RATE):
-                    if not _RATE[expired] or _RATE[expired][-1]<now-60:_RATE.pop(expired,None)
-                while len(_RATE)>10000:_RATE.pop(next(iter(_RATE)))
+            _prune_buckets(_RATE,now)
             bucket=_RATE[client]
             while bucket and bucket[0] < now-60:bucket.popleft()
             if len(bucket)>=CONFIG.rate_limit_per_minute:
@@ -458,7 +506,7 @@ def geo_network(operator:str,day:str,route_id:str='',minutes:int=10,_:bool=Depen
     finally:con.close()
 
 @app.get('/api/geo/stop')
-def geo_stop(operator:str,day:str,stop_id:str,minutes:int=10,_:bool=Depends(guard)):
+def geo_stop(operator:str,day:str,stop_id:str,minutes:int=10,_:bool=Depends(guard),request:Request=None):
     if operator not in engine.OPERATORS:raise HTTPException(status_code=400,detail='Operador inválido')
     if minutes not in (5,10):raise HTTPException(status_code=400,detail='Se admiten isócronas de 5 y 10 minutos')
     try:day=engine.clean_date(day)
@@ -475,8 +523,7 @@ def geo_stop(operator:str,day:str,stop_id:str,minutes:int=10,_:bool=Depends(guar
             require_analysis_worker()
             params={'lat':s['lat'],'lon':s['lon'],'minutes':minutes,'operator':operator,'day':day,'stop_id':stop_id,
                     'stop_name':s['name'],'source_quality':quality}
-            try:job=analysis_jobs.enqueue(CONFIG.state_db,'stop_isochrone',params,current_identity(),settings.METHOD_VERSION,CONFIG.max_pending_jobs)
-            except OverflowError as exc:raise HTTPException(status_code=429,detail=str(exc),headers={'Retry-After':'30'})
+            job=enqueue_job(request,'stop_isochrone',params)
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=202,content=job)
         if result is None:result=geo_store().stop(s['lat'],s['lon'],minutes=minutes)
@@ -571,7 +618,7 @@ class TaskRequest(NetworkAnalysisRequest):
     territorial_scope:bool=True
 
 @app.post('/api/tasks',status_code=202)
-def create_task(body:TaskRequest,_:bool=Depends(guard)):
+def create_task(body:TaskRequest,request:Request,_:bool=Depends(guard)):
     require_analysis_worker()
     import tasks
     if body.kind not in tasks.PUBLIC_KINDS:raise HTTPException(status_code=400,detail='Operación no permitida')
@@ -581,14 +628,16 @@ def create_task(body:TaskRequest,_:bool=Depends(guard)):
         raise HTTPException(status_code=400,detail='Selecciona un operador para comparar')
     if body.minutes not in (5,10) or not 0<=body.hour_start<body.hour_end<=2880:
         raise HTTPException(status_code=400,detail='Intervalo inválido')
-    params=body.model_dump(exclude={'kind'})
-    try:
-        params['day']=engine.clean_date(body.day)
-        if body.kind.startswith('compare_'):
-            params['old_day']=engine.clean_date(body.old_day);params['new_day']=engine.clean_date(body.new_day)
-    except ValueError:raise HTTPException(status_code=400,detail='Fecha inválida')
-    try:return analysis_jobs.enqueue(CONFIG.state_db,body.kind,params,current_identity(),settings.METHOD_VERSION,CONFIG.max_pending_jobs)
-    except OverflowError as exc:raise HTTPException(status_code=429,detail=str(exc),headers={'Retry-After':'30'})
+    if body.kind=='service_coverage' and (body.hour_start%60 or body.hour_end%60):
+        raise HTTPException(status_code=400,detail='La franja debe empezar y terminar en horas completas')
+    # Queue only the fields this operation reads, so unrelated values cannot
+    # turn one calculation into many distinct jobs.
+    fields=tasks.PUBLIC_TASK_FIELDS[body.kind]
+    params={name:value for name,value in body.model_dump().items() if name in fields}
+    if 'day' in params:params['day']=analysis_day(body.day)
+    if 'old_day' in params:params['old_day']=analysis_day(body.old_day);params['new_day']=analysis_day(body.new_day)
+    if 'route_id' in params:params['route_id']=known_route(body.operator,body.route_id)
+    return enqueue_job(request,body.kind,params)
 
 @app.get('/api/capabilities')
 def capabilities(_:bool=Depends(guard)):
@@ -596,18 +645,14 @@ def capabilities(_:bool=Depends(guard)):
             'job_timeout_seconds':CONFIG.job_timeout_seconds,'data_release':CONFIG.release_id}
 
 @app.post('/api/analysis/jobs',status_code=202)
-def create_analysis_job(body:NetworkAnalysisRequest,_:bool=Depends(guard)):
+def create_analysis_job(body:NetworkAnalysisRequest,request:Request,_:bool=Depends(guard)):
     require_analysis_worker()
     if body.operator not in engine.OPERATORS and body.operator not in ('both','all'):
         raise HTTPException(status_code=400,detail='Operador inválido')
     if body.minutes not in (5,10):raise HTTPException(status_code=400,detail='Minutos inválidos')
-    try:day=engine.clean_date(body.day)
-    except ValueError:raise HTTPException(status_code=400,detail='Fecha inválida')
-    params={'operator':body.operator,'day':day,'route_id':body.route_id,'minutes':body.minutes}
-    try:
-        return analysis_jobs.enqueue(CONFIG.state_db,'network_coverage',params,
-          current_identity(),settings.METHOD_VERSION,CONFIG.max_pending_jobs)
-    except OverflowError as exc:raise HTTPException(status_code=429,detail=str(exc),headers={'Retry-After':'30'})
+    params={'operator':body.operator,'day':analysis_day(body.day),
+            'route_id':known_route(body.operator,body.route_id),'minutes':body.minutes}
+    return enqueue_job(request,'network_coverage',params)
 
 @app.get('/api/analysis/jobs/{job_id}')
 def analysis_job(job_id:str,_:bool=Depends(guard)):
@@ -616,8 +661,16 @@ def analysis_job(job_id:str,_:bool=Depends(guard)):
     return result
 
 @app.post('/api/analysis/jobs/{job_id}/cancel')
-def cancel_analysis_job(job_id:str,_:bool=Depends(admin_guard)):
-    result=analysis_jobs.cancel(CONFIG.state_db,job_id)
+def cancel_analysis_job(job_id:str,request:Request,creds:HTTPBasicCredentials|None=Depends(security)):
+    """Cancel with the creator's X-Job-Cancel-Token, or as administrator."""
+    token=request.headers.get('x-job-cancel-token')
+    if token:
+        guard(creds)
+        try:result=analysis_jobs.cancel(CONFIG.state_db,job_id,token=token)
+        except PermissionError as exc:raise HTTPException(status_code=403,detail=str(exc))
+    else:
+        admin_guard(creds)
+        result=analysis_jobs.cancel(CONFIG.state_db,job_id)
     if result is None:raise HTTPException(status_code=404,detail='Trabajo no encontrado')
     return result
 

@@ -1,7 +1,9 @@
 """Atomic durable jobs with expiring execution leases and worker heartbeats."""
 from __future__ import annotations
 import hashlib
+import hmac
 import json
+import secrets
 import sqlite3
 import uuid
 import threading
@@ -16,7 +18,8 @@ CREATE TABLE IF NOT EXISTS analysis_jobs(
  cache_key TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL,
  started_at TEXT,completed_at TEXT,result_json TEXT,error TEXT,
  cancel_requested INTEGER NOT NULL DEFAULT 0,
- lease_token TEXT,lease_expires_at TEXT,worker_id TEXT,attempts INTEGER NOT NULL DEFAULT 0);
+ lease_token TEXT,lease_expires_at TEXT,worker_id TEXT,attempts INTEGER NOT NULL DEFAULT 0,
+ cancel_token_hash TEXT);
 CREATE INDEX IF NOT EXISTS ix_analysis_jobs_status_created ON analysis_jobs(status,created_at);
 CREATE INDEX IF NOT EXISTS ix_analysis_jobs_cache ON analysis_jobs(cache_key,status);
 CREATE TABLE IF NOT EXISTS worker_heartbeats(
@@ -36,7 +39,7 @@ def connect(path):
             conn.execute('BEGIN IMMEDIATE')
             try:
                 columns={row['name'] for row in conn.execute('PRAGMA table_info(analysis_jobs)')}
-                for name,definition in [('lease_token','TEXT'),('lease_expires_at','TEXT'),('worker_id','TEXT'),('attempts','INTEGER NOT NULL DEFAULT 0')]:
+                for name,definition in [('lease_token','TEXT'),('lease_expires_at','TEXT'),('worker_id','TEXT'),('attempts','INTEGER NOT NULL DEFAULT 0'),('cancel_token_hash','TEXT')]:
                     if name not in columns:conn.execute(f'ALTER TABLE analysis_jobs ADD COLUMN {name} {definition}')
                 conn.execute("""UPDATE analysis_jobs SET status='failed',error='Duplicate legacy job'
                     WHERE status IN ('pending','running') AND rowid NOT IN
@@ -52,20 +55,31 @@ def make_cache_key(kind,params,release_id,method_version):
     raw=json.dumps({'kind':kind,'params':params,'release':release_id,'method':method_version},sort_keys=True,separators=(',',':'))
     return hashlib.sha256(raw.encode()).hexdigest()
 
-def enqueue(path,kind,params,release_id,method_version,max_pending=50):
+def _token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+def enqueue(path,kind,params,release_id,method_version,max_pending=50,*,allow_new=True):
+    """Queue a job, or reuse an equivalent one.
+
+    Only the client that creates a job receives its ``cancel_token``; a client
+    that reuses an existing job gets no token and therefore cannot cancel the
+    calculation for whoever started it. With ``allow_new=False`` only an
+    equivalent existing job is returned; otherwise LookupError is raised.
+    """
     key=make_cache_key(kind,params,release_id,method_version);conn=connect(path)
     try:
         conn.execute('BEGIN IMMEDIATE')
         existing=conn.execute("SELECT * FROM analysis_jobs WHERE cache_key=? AND status IN ('complete','pending','running') ORDER BY created_at DESC LIMIT 1",(key,)).fetchone()
         if existing:
             conn.execute('COMMIT');return public(existing,reused=True)
+        if not allow_new:raise LookupError('No hay un cálculo equivalente que reutilizar')
         pending=conn.execute("SELECT COUNT(*) FROM analysis_jobs WHERE status IN ('pending','running')").fetchone()[0]
         if pending>=max_pending:raise OverflowError('La cola de análisis está completa')
-        ident=str(uuid.uuid4())
-        conn.execute("INSERT INTO analysis_jobs(id,kind,params_json,cache_key,status,created_at) VALUES (?,?,?,?,?,?)",
-                     (ident,kind,json.dumps(params,separators=(',',':')),key,'pending',utcnow()))
+        ident=str(uuid.uuid4());token=secrets.token_urlsafe(24)
+        conn.execute("INSERT INTO analysis_jobs(id,kind,params_json,cache_key,status,created_at,cancel_token_hash) VALUES (?,?,?,?,?,?,?)",
+                     (ident,kind,json.dumps(params,separators=(',',':')),key,'pending',utcnow(),_token_hash(token)))
         row=conn.execute('SELECT * FROM analysis_jobs WHERE id=?',(ident,)).fetchone()
-        conn.execute('COMMIT');return public(row)
+        conn.execute('COMMIT');return {**public(row),'cancel_token':token}
     except Exception:
         if conn.in_transaction:conn.execute('ROLLBACK')
         raise
@@ -76,9 +90,19 @@ def get(path,ident):
     try:return public(conn.execute('SELECT * FROM analysis_jobs WHERE id=?',(ident,)).fetchone())
     finally:conn.close()
 
-def cancel(path,ident):
+def cancel(path,ident,token=None):
+    """Cancel a job. With ``token`` only its creator may cancel it.
+
+    Returns None when the job does not exist and raises PermissionError when a
+    token is given but does not belong to that job.
+    """
     conn=connect(path)
     try:
+        if token is not None:
+            row=conn.execute('SELECT cancel_token_hash FROM analysis_jobs WHERE id=?',(ident,)).fetchone()
+            if row is None:return None
+            if not row['cancel_token_hash'] or not hmac.compare_digest(row['cancel_token_hash'],_token_hash(token)):
+                raise PermissionError('Token de cancelación no válido para este trabajo')
         conn.execute("""UPDATE analysis_jobs SET cancel_requested=1,status='cancelled',completed_at=?,
             lease_token=NULL,lease_expires_at=NULL WHERE id=? AND status IN ('pending','running')""",(utcnow(),ident))
         return public(conn.execute('SELECT * FROM analysis_jobs WHERE id=?',(ident,)).fetchone())

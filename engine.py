@@ -530,6 +530,14 @@ def pick_version(conn, operator, day):
     if prior: return prior[0], 'snapshot_on_or_before_date'
     return sorted(candidates,key=lambda r:r['snapshot_date'])[0], 'retrospective_snapshot'
 
+def route_known(conn, operators, route_id):
+    """True when ``route_id`` appears in any loaded feed of ``operators``."""
+    operators=tuple(operators)
+    if not operators or not route_id:return False
+    marks=','.join('?' for _ in operators)
+    return conn.execute(f'''SELECT 1 FROM routes r JOIN feeds f ON f.id=r.feed_id
+        WHERE f.operator IN ({marks}) AND r.route_id=? LIMIT 1''',(*operators,route_id)).fetchone() is not None
+
 def active_services(conn,fid,day):
     wd=date.fromisoformat(day).weekday()
     field=['mon','tue','wed','thu','fri','sat','sun'][wd]

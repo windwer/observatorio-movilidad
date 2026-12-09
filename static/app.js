@@ -223,9 +223,12 @@ async function loadRouteInsights(token,signal){
  }catch(e){if(token===refreshToken){renderRouteMetrics({status:'error'});renderFrequency(null);setText('route-insights-state','No disponible: '+e.message)}}
 }
 function renderCompare(r1,analysis){
- const old=analysis[String(analysis.old_year||2025)],newer=analysis[String(analysis.new_year||2026)];
- const oldLabel=$('compare-2025')?.closest('.kpi')?.querySelector('.name');if(oldLabel)oldLabel.textContent=`${analysis.old_year||2025} · expediciones/día`;
- const newLabel=$('compare-2026')?.closest('.kpi')?.querySelector('.name');if(newLabel)newLabel.textContent=`${analysis.new_year||2026} · expediciones/día`;
+ const oldYear=analysis.old_year??state.year-1,newYear=analysis.new_year??state.year;
+ const old=analysis[String(oldYear)],newer=analysis[String(newYear)];
+ // The values live in .compare-box cards: label each card with the years the
+ // API actually compared, never with the static markup defaults.
+ const oldLabel=$('compare-2025')?.closest('.compare-box')?.querySelector('small');if(oldLabel)oldLabel.textContent=`${oldYear} · expediciones/día`;
+ const newLabel=$('compare-2026')?.closest('.compare-box')?.querySelector('small');if(newLabel)newLabel.textContent=`${newYear} · expediciones/día`;
  setText('compare-2025',old&&analysis.comparable?fmt(old.average_trips_per_day,1):'—');
  setText('compare-2026',newer&&analysis.comparable?fmt(newer.average_trips_per_day,1):'—');
  if(!analysis.comparable){$('compare-note').textContent=analysis.reason+' · No se muestran diferencias numéricas para periodos incompletos.';return}
@@ -290,19 +293,17 @@ function renderMap(data){
  const inMap=s=>Number.isFinite(s.lat)&&Number.isFinite(s.lon)&&(!bounds||
    (s.lon>=bounds.west&&s.lon<=bounds.east&&s.lat>=bounds.south&&s.lat<=bounds.north));
  const candidates=[...(data.stops||[]).filter(s=>s.id==='IR'||s.id==='ER'),...(data.stops||[]).filter(inMap),...(data.stops||[])].filter((s,i,a)=>inMap(s)&&a.findIndex(x=>x.id===s.id)===i);
- if(candidates.length) previewIsochrone(candidates,renderToken).finally(()=>{
-   if(renderToken===mapRenderToken)computeNetworkPopulation({silent:true});
- });
- else if(renderToken===mapRenderToken)computeNetworkPopulation({silent:true});
+ if(candidates.length) previewIsochrone(candidates,renderToken).finally(()=>scheduleNetworkPopulation(renderToken));
+ else scheduleNetworkPopulation(renderToken);
 }
 
 async function previewIsochrone(candidates,renderToken){
  if(!candidates.length)return;
  let first=candidates[0];
- for(const candidate of candidates.slice(0,8)){
+ for(const candidate of candidates.slice(0,PREVIEW_PROBES)){
    if(renderToken!==mapRenderToken)return;
    try{
-     const probe=await stopApi(qs('/api/geo/stop',{operator:candidate.operator||state.operator,day:state.activeMapDate,stop_id:candidate.id,minutes:10}));
+     const probe=await stopApi(qs('/api/geo/stop',{operator:candidate.operator||state.operator,day:state.activeMapDate,stop_id:candidate.id,minutes:10}),()=>renderToken===mapRenderToken);
      if(renderToken!==mapRenderToken)return;
      if(probe.status==='calculated'&&typeof probe.population==='number'&&probe.population>0){
        return showIsochrone(candidate,{auto:true,renderToken});
@@ -387,9 +388,10 @@ async function showIsochrone(stop,{auto=false,renderToken=null}={}){
  setText('geo-stop-result',`Calculando cobertura de ${stop.name}…`);
  try{
   const base={operator:stop.operator||state.operator,day:state.activeMapDate,stop_id:stop.id};
+  const current=()=>requestId===isoRequestId&&(renderToken===null||renderToken===mapRenderToken);
   const [iso5,iso10]=await Promise.all([
-    stopApi(qs('/api/geo/stop',{...base,minutes:5})),
-    stopApi(qs('/api/geo/stop',{...base,minutes:10}))
+    stopApi(qs('/api/geo/stop',{...base,minutes:5}),current),
+    stopApi(qs('/api/geo/stop',{...base,minutes:10}),current)
   ]);
   if(requestId!==isoRequestId||(renderToken!==null&&renderToken!==mapRenderToken))return;
   const geometries={};
@@ -435,11 +437,27 @@ document.addEventListener('DOMContentLoaded',()=>{
 });
 
 let networkRequestId=0;
-async function stopApi(endpoint){const result=await api(endpoint);return result.kind==='stop_isochrone'?waitForJob(result):result;}
+const PREVIEW_PROBES=4;
+const NETWORK_COVERAGE_DELAY_MS=1500;
+let networkCoverageTimer=null;
+function scheduleNetworkPopulation(renderToken){
+ clearTimeout(networkCoverageTimer);
+ networkCoverageTimer=setTimeout(()=>{
+   if(renderToken===mapRenderToken)computeNetworkPopulation({silent:true,renderToken});
+ },NETWORK_COVERAGE_DELAY_MS);
+}
+async function stopApi(endpoint,isCurrent=()=>true){const result=await api(endpoint);return result.kind==='stop_isochrone'?waitForJob(result,isCurrent):result;}
+function cancelJob(job){
+ // Only the creator receives a cancel token; a reused job keeps running for
+ // whoever else is waiting on it.
+ if(!job?.cancel_token)return;
+ fetch(`/api/analysis/jobs/${encodeURIComponent(job.id)}/cancel`,{method:'POST',headers:{'X-Job-Cancel-Token':job.cancel_token}}).catch(()=>{});
+}
 async function waitForJob(job,isCurrent=()=>true){
+ const created=job;
  const until=Date.now()+905000;let delay=500;
  while(['pending','running'].includes(job.status)){
-  if(!isCurrent())throw Error('Selección sustituida');
+  if(!isCurrent()){cancelJob(created);throw Error('Selección sustituida');}
   if(Date.now()>until)throw Error('El cálculo sigue pendiente; vuelve a consultarlo');
   await new Promise(resolve=>setTimeout(resolve,delay));
   job=await api(`/api/analysis/jobs/${encodeURIComponent(job.id)}`);delay=Math.min(3000,delay*1.25);
@@ -451,12 +469,12 @@ async function runTask(kind,params){
  const job=await api('/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,day:params.day||params.new_day||state.activeMapDate,...params})});
  return waitForJob(job);
 }
-async function computeNetworkPopulation({silent=false}={}){
+async function computeNetworkPopulation({silent=false,renderToken=null}={}){
  const requestId=++networkRequestId;
  const button=$('geo-network-button');button.disabled=true;setText('geo-result','Calculando cobertura única…');
  try{
   const queued=await api('/api/analysis/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operator:$('map-both').checked?'all':state.operator,day:state.activeMapDate,route_id:$('map-both').checked?'':state.route||'',minutes:10})});
-  const data=await waitForJob(queued,()=>requestId===networkRequestId);
+  const data=await waitForJob(queued,()=>requestId===networkRequestId&&(renderToken===null||renderToken===mapRenderToken));
  if(requestId!==networkRequestId)return;
  if(data.population===null){
    setText('geo-result',data.status==='missing_gtfs'
@@ -475,7 +493,7 @@ async function computeNetworkPopulation({silent=false}={}){
   const method=(data.population_method||'').includes('network_anchor')?'asignación censal a puntos de la red peatonal':(data.population_method||'').includes('residential')?'asignación a edificios residenciales':'modelo peatonal versionado';
  setText('kpi-population-note',`${scope} · ${data.stops_connected}/${data.stops} paradas · 10 min · cobertura única · ${method}`);
  setText('geo-method',`${data.stops_connected} paradas conectadas de ${data.stops}; población deduplicada entre isócronas mediante ${method}. ${fmt(data.unallocated_population||0)} habitantes sin asignación residencial. Estimación no certificada.`);
- }catch(e){if(requestId===networkRequestId)setText('geo-result','No calculable: '+e.message)}finally{button.disabled=false}
+ }catch(e){if(requestId===networkRequestId)setText('geo-result','No calculable: '+e.message)}finally{if(requestId===networkRequestId)button.disabled=false}
 }
 
 // Historical audit and provisional spatial stop matching: API data, no simulated results.
