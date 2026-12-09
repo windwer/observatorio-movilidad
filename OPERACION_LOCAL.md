@@ -62,6 +62,18 @@ copia en otro dispositivo; una copia en el mismo disco no cubre su avería.
   distinta para cada identificador de trabajo.
 - Los trabajos caducan, se pueden cancelar y no aceptan resultados de una
   reserva antigua. El trabajador elimina periódicamente los resultados vencidos.
+- Quien crea un trabajo recibe `cancel_token` y puede cancelarlo con
+  `POST /api/analysis/jobs/{id}/cancel` y la cabecera `X-Job-Cancel-Token`;
+  sin token, cancelar requiere credenciales de administración. Un trabajo
+  reutilizado no devuelve token.
+- Cada cliente puede encolar `OBS_JOB_RATE_PER_MINUTE` trabajos nuevos por
+  minuto (30 por defecto); reutilizar un cálculo existente no cuenta. Las
+  peticiones a `/api/` se limitan a `OBS_RATE_LIMIT_PER_MINUTE` por cliente
+  (600 por defecto). Si muchos usuarios comparten una IP de salida, sube ambos
+  valores.
+- Los trabajos sólo guardan los parámetros que usa cada operación; las fechas
+  deben estar entre `OBS_MIN_YEAR` y `OBS_MAX_YEAR`, la línea debe existir en
+  los GTFS cargados y las franjas de `service_coverage` van por horas completas.
 
 Los cálculos de cobertura y diferencias usan `POST /api/tasks` o
 `POST /api/analysis/jobs`. Una parada sin precálculo devuelve un trabajo `202`;

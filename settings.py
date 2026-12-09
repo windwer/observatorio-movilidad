@@ -84,6 +84,7 @@ class RuntimeSettings:
     admin_password: str | None
     cache_entries: int
     rate_limit_per_minute: int
+    job_rate_per_minute: int
     max_pending_jobs: int
     job_timeout_seconds: int
     immutable_data: bool
@@ -142,7 +143,9 @@ def load_settings() -> RuntimeSettings:
         admin_username=os.environ.get("OBS_ADMIN_USERNAME", os.environ.get("OBS_USERNAME", "administrador")),
         admin_password=os.environ.get("OBS_ADMIN_PASSWORD") or os.environ.get("OBS_PASSWORD"),
         cache_entries=_int("OBS_ISO_CACHE_ENTRIES", 64, 8, 1024),
-        rate_limit_per_minute=_int("OBS_RATE_LIMIT_PER_MINUTE", 3000, 10, 10000),
+        rate_limit_per_minute=_int("OBS_RATE_LIMIT_PER_MINUTE", 600, 10, 10000),
+        # New (non-reused) analysis jobs a single client may create per minute.
+        job_rate_per_minute=_int("OBS_JOB_RATE_PER_MINUTE", 30, 1, 1000),
         max_pending_jobs=_int("OBS_MAX_PENDING_JOBS", 50, 1, 1000),
         job_timeout_seconds=_int("OBS_JOB_TIMEOUT_SECONDS", 900, 30, 86400),
         immutable_data=_bool("OBS_IMMUTABLE_DATA", bool(ACTIVE_POINTER)),

@@ -97,3 +97,40 @@ test('a late catalogue cannot replace line activity for the current day type',as
  assert.equal(select.innerHTML,currentMarkup);
  assert(currentMarkup.includes('value="r2">R2</option>'));
 });
+
+const compare=source.slice(source.indexOf('function renderCompare('),source.indexOf('async function updateRoutes('));
+test('comparison cards are labelled with the years the API compared',()=>{
+ const small={old:{textContent:''},recent:{textContent:''}};
+ const card=key=>({closest:selector=>selector==='.compare-box'?{querySelector:q=>q==='small'?small[key]:null}:null});
+ const ctx={state:{year:2025},fmt:String,setText:()=>{},
+   $:id=>id==='compare-2025'?card('old'):id==='compare-2026'?card('recent'):{textContent:''}};
+ vm.createContext(ctx);vm.runInContext(compare,ctx);
+ ctx.renderCompare(null,{comparable:false,reason:'Sin datos',old_year:2024,new_year:2025,'2024':null,'2025':null});
+ assert.equal(small.old.textContent,'2024 · expediciones/día');
+ assert.equal(small.recent.textContent,'2025 · expediciones/día');
+});
+
+const jobs=source.slice(source.indexOf('function cancelJob('),source.indexOf('async function runTask('));
+function jobContext(){
+ const posts=[];
+ const ctx={encodeURIComponent,Date,Promise,Error,setTimeout,
+   fetch:async(url,options)=>{posts.push({url,options});return {}},
+   api:async()=>{throw new Error('a superseded job must not be polled')}};
+ vm.createContext(ctx);vm.runInContext(jobs,ctx);
+ return {ctx,posts};
+}
+
+test('a superseded job is cancelled with its creator token and not polled',async()=>{
+ const {ctx,posts}=jobContext();
+ await assert.rejects(ctx.waitForJob({id:'j/1',status:'pending',cancel_token:'tok'},()=>false),/Selección sustituida/);
+ assert.equal(posts.length,1);
+ assert.equal(posts[0].url,'/api/analysis/jobs/j%2F1/cancel');
+ assert.equal(posts[0].options.method,'POST');
+ assert.equal(posts[0].options.headers['X-Job-Cancel-Token'],'tok');
+});
+
+test('a reused job without a token keeps running for other clients',async()=>{
+ const {ctx,posts}=jobContext();
+ await assert.rejects(ctx.waitForJob({id:'j2',status:'running',reused:true},()=>false),/Selección sustituida/);
+ assert.equal(posts.length,0);
+});

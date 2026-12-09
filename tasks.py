@@ -3,7 +3,15 @@ import json
 from pathlib import Path
 import engine,settings,territory,offer,changes,network_compare,audit,data_quality,population_reference
 
-PUBLIC_KINDS={'network_coverage','service_coverage','compare_routes','compare_stops'}
+# Only the parameters each public operation actually reads. Anything else is
+# dropped before queueing so irrelevant fields cannot multiply distinct jobs.
+PUBLIC_TASK_FIELDS={
+    'network_coverage':('operator','day','route_id','minutes'),
+    'service_coverage':('operator','day','hour_start','hour_end'),
+    'compare_routes':('operator','old_day','new_day'),
+    'compare_stops':('operator','old_day','new_day','territorial_scope'),
+}
+PUBLIC_KINDS=set(PUBLIC_TASK_FIELDS)
 ADMIN_KINDS={'quality','publication_audit','import_gtfs','import_geo','import_population'}
 _STORE=None;_STAMP=None
 
